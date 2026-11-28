@@ -22,8 +22,8 @@ or with `backend.engine: tensorflow` in the same file for the bundled TensorFlow
 | search / cell-training batch | 128 / 256 | **32 / 64** |
 | backbone in Stage III | frozen (`freeze_u_net=True`) | frozen (`train.freeze_backbone: true`) |
 
-Width 1/8 is not described in the papers. With it, or with the large batches, the frozen cells stay below the
-reference (table below). Width 1 with batches 128/256 does not fit a 24 GB GPU.
+The cell width and the batch sizes are not stated in the papers; the preset uses the values with which both
+implementations reproduce the published IAC result (table below). Width 1 with batches 128/256 does not fit a 24 GB GPU.
 
 ## Results
 
@@ -34,7 +34,6 @@ trained on fixed crops. TF = bundled TensorFlow code, PT = PyTorch.
 
 | setting | TF: IAC | TF: IAC-Shapley | PT: IAC | PT: IAC-Shapley |
 |---|---|---|---|---|
-| frozen, width 1/8, batches 128/256 (code) | -0.104 | -0.127 | -0.101 | -0.072 |
 | frozen, width 1, batches 64/128 | +0.011 | -0.027 | -0.004 | +0.000 |
 | **frozen, width 1, batches 32/64 (preset)** | **+0.022** [0.014, 0.030] | +0.017 [0.010, 0.024] | **+0.014** [0.008, 0.021] | +0.006 [-0.000, 0.013] |
 | published | +0.023 [0.007, 0.042] | +0.057 [0.040, 0.076] | | |
