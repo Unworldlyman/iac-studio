@@ -1004,7 +1004,7 @@ class RunPage(Page):
         elif t == "stage_start":
             self._reset_plots(ops=ev.get("stage") == "search")
             self.status.setText(f"running: {ctx}")
-            self.log.appendPlainText(f"── {ctx} started")
+            self.log.appendPlainText(f"[{ctx}] started")
             if ev.get("stage") == "train":
                 self.progress.setMaximum(self.state.data.get("train", {}).get("epochs", 100))
             elif ev.get("stage") == "reference":

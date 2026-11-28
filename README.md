@@ -20,6 +20,10 @@ With the application you:
 5. optionally run the same study with the original TensorFlow implementation of the IAC papers (backend switch)
    and compare both implementations patient by patient.
 
+![IAC Studio: variant editor, cost estimate and the live monitor of a Shapley-guided search](docs/images/iac_studio_demo.gif)
+
+*Variant editor, cost estimate and part of a Shapley-guided search in the live monitor (short demonstration on synthetic data, sped up).*
+
 ![Variant editor](docs/images/gui_variants.png)
 
 ---
