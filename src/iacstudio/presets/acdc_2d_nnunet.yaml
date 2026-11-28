@@ -1,0 +1,69 @@
+# 2D nnU-Net setting of the IAC studies (TensorFlow reference: input 128x128, search batch 128,
+# 200 search epochs with 15 warm-up epochs, cell training with Adam 1e-3 + warm-up/cosine).
+# To reproduce the published 2D results use acdc_2d_nnunet_reproduction.yaml (see docs/reproduction.md).
+# Replace the dataset root with the path on the execution host.
+name: acdc-2d-nnunet
+output_dir: ~/iacstudio-runs/acdc-2d-nnunet
+dataset:
+  kind: acdc
+  root: /data/ACDC/database/training
+  dimensionality: 2
+  patch_size:
+  - 128
+  - 128
+split:
+  val_fraction: 0.2
+  test_fraction: 0.2
+  seed: 1
+backbone:
+  kind: nnunet_port
+  preset: tf2d
+cell:
+  partial_channels: 4  # PC-DARTS K = 4 in the 2D experiments of the IAC papers
+  beta_normalization: capped_tan  # edge normalisation of the published IAC experiments (IEEE Access)
+search:
+  batch_size: 128
+  warmup_epochs: 15
+  iac_epochs: 200
+  lth_max_epochs: 200
+train:
+  epochs: 100
+  optimizer:  # train_nnunet_iac_model.py: Adam(1e-3), linear warm-up (10% of the epochs) then cosine decay
+    name: adam
+    lr: 0.001
+  schedule:
+    name: warmup_cosine
+    warmup_fraction: 0.1
+    min_lr: 1.0e-09
+  batch_size: 256
+  augmentation: none
+  cell_init: search_init
+reference:
+  epochs: 100
+  optimizer:  # train_nnunet_model.py / train_nnunet_3d_model.py: Adam(1e-4, clipnorm=1.0), constant LR
+    name: adam
+    lr: 0.0001
+  schedule:
+    name: constant
+  grad_clip_norm: 1.0
+  batch_size: 256
+  augmentation: none
+runtime:
+  device: auto
+  num_workers: 8
+  seeds:
+  - 1
+variants:
+- name: iac
+  description: 'IAC: full differentiable search (fixed 200-epoch budget)'
+  default:
+    method: iac
+- name: iac-shapley
+  description: 'IAC with Shapley-guided pruning of operations and edges (Scientific Reports 2026)'
+  default:
+    method: iac_shapley
+- name: iac-lth
+  description: '[experimental: IAC-LTH preprint arXiv:2604.14849, not peer-reviewed] IAC-LTH: JS-stability pruning with early termination'
+  enabled: false
+  default:
+    method: iac_lth

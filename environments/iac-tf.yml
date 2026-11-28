@@ -1,0 +1,21 @@
+# TensorFlow environment for the TensorFlow backend (original implementation, u-net-darts-tensorflow).
+# Versions of the environment used for the published experiments (Python 3.9, TensorFlow 2.17.0, Keras 3.4.1).
+name: iac-tf
+channels:
+  - conda-forge
+dependencies:
+  - python=3.9
+  - pip
+  - pygraphviz=1.11        # used by the Shapley-guided search of the reference code
+  - pip:
+      - tensorflow[and-cuda]==2.17.0   # replaced by tensorflow-cpu==2.17.0 on hosts without an NVIDIA GPU
+      - keras==3.4.1
+      - absl-py
+      - nibabel==5.3.2
+      - pandas==2.2.2
+      - h5py==3.11.0
+      - networkx==3.2.1
+      - matplotlib
+      - pillow
+      - scipy
+      - medpy==0.5.2         # HD95 of the reference evaluation

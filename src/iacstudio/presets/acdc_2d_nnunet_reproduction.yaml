@@ -1,0 +1,84 @@
+# Reproduction of the published 2D nnU-Net results of IAC (IEEE Access 2026, Table 4) and IAC-Shapley (Scientific
+# Reports 2026, Table 1), ACDC without data augmentation. Verified with both backends (docs/reproduction.md):
+# frozen U-Net, IAC +0.022 (TensorFlow) / +0.014 (PyTorch) Dice over the reference vs +0.023 [0.007, 0.042] published.
+#
+# Settings of the TensorFlow code of the papers: patients 001-100 split by the TF generators (split.source:
+# tf_reference -> 60/20/20, the 20 test patients of the papers), fixed 128x128 training crops, search on two halves
+# of the training patients, reference Adam 1e-4 / batch 256 / 200 epochs, cell training Adam 1e-3 with warm-up and
+# cosine decay, PC-DARTS K = 4, capped-tan edge weights, a cell on all five skip levels, mixed precision.
+# Two settings differ from the committed TF code, because the published gains are reached only with them while the
+# U-Net stays frozen (as the papers describe):
+#   * cell.width_ratio 1 (the code narrows the cell to 1/8 of the skip channels, which the papers do not mention;
+#     with 1/8 the frozen cells lose about 0.10 Dice),
+#   * smaller batches (search 32 instead of 128, cell training 64 instead of 256): the frozen cells are under-trained
+#     with the large batches of the code; 128/256 does not fit a 24 GB GPU with width 1.
+# Replace the dataset root with the path on the execution host.
+name: acdc-2d-nnunet-reproduction
+output_dir: ~/iacstudio-runs/acdc-2d-nnunet-reproduction
+dataset:
+  kind: acdc
+  root: /data/ACDC/database/training
+  dimensionality: 2
+  patch_size:
+  - 128
+  - 128
+  case_filter: ^patient(0\d\d|100)_  # official training set (patients 001-100)
+  background_slice_fraction: 0.2
+  train_crop: fixed  # DatasetReader(augment=False) of the 2D scripts
+split:
+  source: tf_reference
+  val_fraction: 0.2
+  test_fraction: 0.2
+  seed: 1
+  search_data: train_halves
+backbone:
+  kind: nnunet_port
+  preset: tf2d
+  train_reference_if_missing: true
+cell:
+  partial_channels: 4
+  beta_normalization: capped_tan
+  width_ratio: 1.0
+  fusion: replace
+search:
+  batch_size: 32
+  warmup_epochs: 15
+  iac_epochs: 200
+  augmentation: none
+train:
+  epochs: 200
+  batch_size: 64
+  optimizer:
+    name: adam
+    lr: 0.001
+  schedule:
+    name: warmup_cosine
+    warmup_fraction: 0.1
+    min_lr: 1.0e-09
+  augmentation: none
+  cell_init: random
+  freeze_backbone: true
+  freeze_norm_stats: true
+  select: val_loss
+reference:
+  epochs: 200
+  batch_size: 256
+  optimizer:
+    name: adam
+    lr: 0.0001
+  schedule:
+    name: constant
+  augmentation: none
+  grad_clip_norm: 1.0
+  select: val_loss
+  cell_init: random
+runtime:
+  amp: true
+  seeds: [1, 2, 3]
+variants:
+- name: iac
+  description: 'IAC: full differentiable search (fixed 200-epoch budget)'
+  default: {method: iac}
+- name: iac-shapley
+  description: IAC with Shapley-guided pruning of operations and edges (Scientific Reports 2026)
+  default: {method: iac_shapley}

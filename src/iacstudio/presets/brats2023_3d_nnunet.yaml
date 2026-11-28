@@ -1,0 +1,98 @@
+# 3D nnU-Net setting of the IAC studies (patch sizes and batch sizes from the reference configs,
+# cell width mode 'skip', three seeds). Note: the reference implementation iterated once over its
+# search TFRecords per epoch; here one epoch = search.iterations_per_epoch patches.
+# Replace the dataset root with the path on the execution host.
+name: brats2023-3d-nnunet
+output_dir: ~/iacstudio-runs/brats2023-3d-nnunet
+dataset:
+  kind: brats2023
+  root: /data/BraTS2023/ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData
+  dimensionality: 3
+  patch_size:
+  - 80
+  - 160
+  - 160
+  modalities:
+  - t2f
+  - t1c
+split:
+  val_fraction: 0.2
+  test_fraction: 0.2
+  seed: 1
+backbone:
+  kind: nnunet_port
+  preset: tf3d
+cell:
+  width_ratio: 1.0
+search:
+  batch_size: 1
+  patch_size:
+  - 64
+  - 128
+  - 128
+  warmup_epochs: 15
+  iac_epochs: 200
+  lth_max_epochs: 200
+  iterations_per_epoch: 250
+train:
+  epochs: 200
+  optimizer:  # train_nnunet_3d_iac_model.py flag defaults: Adam(1e-4, clipnorm=1.0), ReduceLROnPlateau
+    name: adam
+    lr: 0.0001
+  schedule:
+    name: plateau
+    plateau_factor: 0.5
+    plateau_patience: 20
+    min_lr: 1.0e-05
+  grad_clip_norm: 1.0
+  early_stopping_patience: 60
+  batch_size: 1
+  augmentation: full
+  iterations_per_epoch: 250
+reference:
+  epochs: 200
+  optimizer:  # train_nnunet_model.py / train_nnunet_3d_model.py: Adam(1e-4, clipnorm=1.0), constant LR
+    name: adam
+    lr: 0.0001
+  schedule:
+    name: constant
+  grad_clip_norm: 1.0
+  batch_size: 1
+  augmentation: full
+  iterations_per_epoch: 250
+evaluation:
+  sliding_window_overlap: 0.5
+  batch_size: 1
+runtime:
+  device: auto
+  num_workers: 8
+  seeds:
+  - 1
+  - 2
+  - 3
+variants:
+- name: iac
+  description: 'IAC: full differentiable search (fixed 200-epoch budget)'
+  default:
+    method: iac
+- name: iac-shapley
+  description: 'IAC with Shapley-guided pruning (3D: exploratory setting of the Scientific Reports appendix)'
+  enabled: false
+  default:
+    method: iac_shapley
+- name: iac-lth
+  description: '[experimental: IAC-LTH preprint arXiv:2604.14849, not peer-reviewed] IAC-LTH: JS-stability pruning with early termination'
+  enabled: false
+  default:
+    method: iac_lth
+- name: iac-truncated
+  description: '[experimental: IAC-LTH preprint arXiv:2604.14849, not peer-reviewed] Budget-matched truncated IAC: IAC genotype at the IAC-LTH stopping epoch'
+  enabled: false
+  default:
+    method: fixed
+    genotype: variant:iac:iac@epoch=stop:iac-lth
+- name: random-budget
+  description: Uniform random cell matched in parameters/FLOPs to the IAC genotype
+  default:
+    method: random_budget
+    source: variant:iac

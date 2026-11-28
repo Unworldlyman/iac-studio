@@ -1,0 +1,53 @@
+# Implant IACs into a trained nnU-Net v2 model (2d configuration). Data are read from nnUNet_preprocessed so
+# that the inputs match nnU-Net's own preprocessing; the test split is the validation split of the nnU-Net fold
+# (no patient seen by the imported model during its training is used for testing). Set patch_size to the
+# patch size of the plans (plans.json -> configurations -> 2d -> patch_size).
+# Replace the dataset root with the path on the execution host.
+name: nnunetv2-import-2d
+output_dir: ~/iacstudio-runs/nnunetv2-import-2d
+dataset:
+  kind: nnunet_preprocessed
+  root: /data/nnUNet_preprocessed/Dataset027_ACDC
+  dimensionality: 2
+  patch_size:
+  - 256
+  - 224
+  plans_identifier: nnUNetPlans
+  nnunet_configuration: 2d
+split:
+  source: nnunet_fold
+  fold: 0
+  val_fraction: 0.2
+backbone:
+  kind: nnunetv2
+  nnunet_model_dir: /data/nnUNet_results/Dataset027_ACDC/nnUNetTrainer__nnUNetPlans__2d
+  nnunet_fold: 0
+loss:
+  ignore_lowest_resolution: true
+search:
+  batch_size: 12
+  warmup_epochs: 15
+  iac_epochs: 200
+  iterations_per_epoch: 250
+train:
+  epochs: 100
+  batch_size: 12
+  iterations_per_epoch: 250
+  augmentation: light
+runtime:
+  seeds:
+  - 1
+variants:
+- name: iac
+  description: 'IAC: full differentiable search (fixed 200-epoch budget)'
+  default:
+    method: iac
+- name: iac-shapley
+  description: 'IAC with Shapley-guided pruning of operations and edges (Scientific Reports 2026)'
+  default:
+    method: iac_shapley
+- name: iac-lth
+  description: '[experimental: IAC-LTH preprint arXiv:2604.14849, not peer-reviewed] IAC-LTH: JS-stability pruning with early termination'
+  enabled: false
+  default:
+    method: iac_lth

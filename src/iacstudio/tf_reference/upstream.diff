@@ -1,0 +1,769 @@
+--- a/src/cnn/utils/architect.py
++++ b/src/cnn/utils/architect.py
+@@ -74,14 +74,45 @@
+         return intersection, union
+ 
+     @staticmethod
++    def _split_at_cells(network):
++        """iacstudio: (encoder, rest) models that share the layers of ``network.model``.
++
++        The encoder maps the image to the tensors the cells and the first decoder stage read from the frozen backbone
++        (the decoder input of the first cell and every skip input); the rest maps those tensors plus the alpha/beta
++        inputs to the outputs. Used by the Shapley Monte Carlo passes, where the encoder result is the same for every
++        coalition. Returns None when the graph cannot be split this way.
++        """
++        try:
++            model = network.model
++            cells = [c[0] for c in network.cells]
++            # a cell is not a Keras layer; its two feature inputs enter through its 1x1 preprocessing layers
++            features = [cells[0].preprocessing_module_in_0._inbound_nodes[0].input_tensors[0]]
++            features += [c.preprocessing_module_in_1._inbound_nodes[0].input_tensors[0] for c in cells]
++            image, alphas, betas = model.inputs
++            encoder = tf.keras.Model(inputs=image, outputs=features, name='iacstudio_shapley_encoder')
++            rest = tf.keras.Model(inputs=[*features, alphas, betas], outputs=model.outputs,
++                                  name='iacstudio_shapley_rest')
++            return encoder, rest
++        except Exception as exc:  # any other architecture: use the whole model
++            print('Shapley: encoder features are not reused ({0})'.format(exc))
++            return None
++
++    @staticmethod
+     def _evaluate_search_dataset(network, dataset, loss_fn, loss_fns=None, loss_weights=None):
+         loss_metric = tf.keras.metrics.Mean()
+         intersection = 0.0
+         union = 0.0
++        # iacstudio: the forward pass runs as one compiled graph, built once per network. Called eagerly, the supernet
++        # was dispatched op by op from one Python thread (about 30 s per validation pass on 2D ACDC, GPU mostly idle).
++        forward = getattr(network, '_iacstudio_eval_forward', None)
++        if forward is None:
++            forward = tf.function(lambda x: network.model((x, *network.architecture_weights), training=False),
++                                  reduce_retracing=True)
++            network._iacstudio_eval_forward = forward
+         for step, (images, labels) in enumerate(dataset()):
+             if step >= len(dataset):
+                 break
+-            outputs = network.model((images, *network.architecture_weights), training=False)
++            outputs = forward(images)
+             loss = Architect._search_loss(labels, outputs, loss_fn, loss_fns, loss_weights)
+             loss_metric.update_state(loss)
+             intersection, union = Architect._update_dice_accumulators(labels, outputs, intersection, union)
+@@ -536,13 +567,192 @@
+                 self.intersection.assign(0.0)
+                 self.union.assign(0.0)
+ 
++        # iacstudio: optional reuse of the frozen encoder in the Monte Carlo passes (set by the IAC Studio driver;
++        # off by default, so the reference behaviour is unchanged).
++        shapley_split = None
++        if getattr(self, 'shapley_cache_encoder', False) and self.network.backbone_name == 'nnunet':
++            shapley_split = Architect._split_at_cells(self.network)
++            print('Shapley: encoder features reused across coalitions: {0}'.format(shapley_split is not None))
++
++        # iacstudio: the Shapley functions are built once per search instead of in every epoch.
++        # Created inside pruning_by_shapley_values, each epoch made new tf.function objects and
++        # TensorFlow re-traced the whole supernet (single-threaded, GPU idle). The bodies are unchanged;
++        # the masks are read from the network variables at call time, as before.
++        max_zeros_per_segment = {
++            (0, 1): 0,
++            (2, 4): 1,
++            (5, 8): 2,
++            (9, 13): 3
++        }
++
++        @tf.function
++        def random_edges_tf(mask):
++            arr = tf.zeros_like(mask, dtype=tf.int32)
++            arr = tf.tensor_scatter_nd_update(arr, [[0], [1]], [1, 1])
++
++            def set_values(start, end):
++                nonlocal arr
++                indices = tf.where(mask[start:end + 1] == 1)[:, 0] + start
++                ones = tf.random.uniform((), minval=2, maxval=tf.size(indices) + 1, dtype=tf.int32)
++                current_zeros = tf.reduce_sum(1 - mask[start:end + 1])
++                max_zeros = tf.constant(max_zeros_per_segment[(start, end)])
++
++                def preserve_mask():
++                    updated_arr = tf.cast(tf.tensor_scatter_nd_update(
++                        arr,
++                        tf.cast(tf.range(start, end + 1)[:, tf.newaxis], dtype=tf.int32),
++                        tf.cast(mask[start:end + 1], dtype=tf.int32)
++                    ), dtype=tf.int32)
++                    return updated_arr
++
++                def randomize_values():
++                    selected_indices = tf.random.shuffle(indices)[:ones]
++                    selected_indices_expanded = tf.expand_dims(selected_indices, axis=-1)
++                    updated_arr = tf.cast(tf.tensor_scatter_nd_update(
++                        arr,
++                        tf.cast(selected_indices_expanded, dtype=tf.int32),
++                        tf.ones_like(selected_indices, dtype=tf.int32)
++                    ), dtype=tf.int32)
++                    return updated_arr
++
++                arr = tf.cond(current_zeros >= max_zeros, preserve_mask, randomize_values)
++
++            set_values(2, 4)
++            set_values(5, 8)
++            set_values(9, 13)
++            return arr
++
++        @tf.function
++        def random_operations_tf(op_mask, edges):
++            arr = tf.zeros_like(op_mask, dtype=tf.int32)
++            for i in tf.range(tf.shape(op_mask)[0]):
++                if edges[i] == 1:
++                    indices = tf.where(op_mask[i] == 1)[:, 0]
++                    if tf.size(indices) > 1:
++                        ones = tf.random.uniform((), minval=1, maxval=tf.size(indices) + 1, dtype=tf.int32)
++                        shuffled_indices = tf.random.shuffle(indices)
++                        selected_indices = shuffled_indices[:ones]
++                        row_indices = tf.fill((tf.size(selected_indices),), i)
++                        full_indices = tf.stack(
++                            [tf.cast(row_indices, tf.int32), tf.cast(selected_indices, tf.int32)], axis=-1)
++                        updates = tf.ones_like(selected_indices, dtype=tf.int32)
++                        arr = tf.tensor_scatter_nd_update(
++                            arr,
++                            tf.cast(full_indices, dtype=tf.int32),
++                            tf.cast(updates, dtype=tf.int32),
++                        )
++                    else:
++                        arr = tf.tensor_scatter_nd_update(
++                            arr,
++                            tf.cast(tf.expand_dims(tf.range(i, i + 1), axis=-1), dtype=tf.int32),
++                            tf.cast(tf.expand_dims(op_mask[i], axis=0), dtype=tf.int32)
++                        )
++            return arr
++
++        @tf.function
++        def compute_shapley_for_operation_tf(inputs, val_images, val_labels):
++            val_images = tf.cast(val_images, tf.float32)
++            val_labels = tf.cast(val_labels, tf.int32)
++
++            edge = tf.cast(inputs[0], dtype=tf.int32)
++            op = tf.cast(inputs[1], dtype=tf.int32)
++
++            selected_edges = random_edges_tf(self.network.betas_weights_mask)
++            selected_operations = random_operations_tf(self.network.alphas_weights_mask, selected_edges)
++
++            selected_operations = tf.tensor_scatter_nd_update(
++                selected_operations,
++                tf.cast([[edge, op]], dtype=tf.int32),
++                tf.constant([0], dtype=tf.int32)
++            )
++            selected_edges = tf.tensor_scatter_nd_update(
++                selected_edges,
++                tf.cast([[edge]], dtype=tf.int32),
++                tf.cast([tf.reduce_any(tf.cast(selected_operations[edge], tf.bool))], dtype=tf.int32)
++            )
++            results = self.network.model((val_images, selected_operations, selected_edges), training=False)
++            without_op_loss = self.loss_fn(val_labels, results)
++
++            selected_operations = tf.tensor_scatter_nd_update(
++                selected_operations,
++                tf.cast([[edge, op]], dtype=tf.int32),
++                tf.constant([1], dtype=tf.int32)
++            )
++            selected_edges = tf.tensor_scatter_nd_update(
++                selected_edges,
++                tf.cast([[edge]], dtype=tf.int32),
++                tf.constant([1], dtype=tf.int32)
++            )
++            results = self.network.model((val_images, selected_operations, selected_edges), training=False)
++            with_op_loss = self.loss_fn(val_labels, results)
++
++            return without_op_loss - with_op_loss
++
++        @tf.function
++        def compute_shapley_for_operation_tf_with_ds(inputs, val_images, val_labels):
++            def _multi_head_loss(images, targets, so, se):
++                if shapley_split is not None:  # iacstudio: `images` holds the cached encoder features
++                    results = shapley_split[1]([*images, so, se], training=False)
++                else:
++                    results = self.network.model((images, so, se), training=False)
++                return Architect._deep_supervision_loss(targets, results, self.loss_fns, self.loss_weights)
++
++
++            # iacstudio: map_structure, since `val_images` may be the list of cached encoder features
++            val_images = tf.nest.map_structure(lambda x: tf.cast(x, tf.float32), val_images)
++            val_labels = tf.nest.map_structure(lambda x: tf.cast(x, tf.int32), val_labels)
++
++            edge = tf.cast(inputs[0], dtype=tf.int32)
++            op = tf.cast(inputs[1], dtype=tf.int32)
++
++            selected_edges = random_edges_tf(self.network.betas_weights_mask)
++            selected_operations = random_operations_tf(self.network.alphas_weights_mask, selected_edges)
++
++            selected_operations = tf.tensor_scatter_nd_update(
++                selected_operations,
++                tf.cast([[edge, op]], dtype=tf.int32),
++                tf.constant([0], dtype=tf.int32)
++            )
++            selected_edges = tf.tensor_scatter_nd_update(
++                selected_edges,
++                tf.cast([[edge]], dtype=tf.int32),
++                tf.cast([tf.reduce_any(tf.cast(selected_operations[edge], tf.bool))], dtype=tf.int32)
++            )
++            # results = self.network.model((val_images, selected_operations, selected_edges), training=False)
++            # without_op_loss = self.loss_fn(val_labels, results)
++            without_op_loss = _multi_head_loss(val_images, val_labels, selected_operations, selected_edges)
++
++            selected_operations = tf.tensor_scatter_nd_update(
++                selected_operations,
++                tf.cast([[edge, op]], dtype=tf.int32),
++                tf.constant([1], dtype=tf.int32)
++            )
++            selected_edges = tf.tensor_scatter_nd_update(
++                selected_edges,
++                tf.cast([[edge]], dtype=tf.int32),
++                tf.constant([1], dtype=tf.int32)
++            )
++            # results = self.network.model((val_images, selected_operations, selected_edges), training=False)
++            # with_op_loss = self.loss_fn(val_labels, results)
++            with_op_loss = _multi_head_loss(val_images, val_labels, selected_operations, selected_edges)
++
++            return without_op_loss - with_op_loss
++
++        # iacstudio: one Monte Carlo sample (all analysed operations) runs as one graph instead of an eager map_fn
++        # that called the per-operation function from Python, one operation after another.
++        @tf.function(reduce_retracing=True)
++        def shapley_sample_tf(ops, val_images, val_labels):
++            return tf.map_fn(lambda x: compute_shapley_for_operation_tf(x, val_images, val_labels), ops,
++                             fn_output_signature=tf.float32)
++
++        @tf.function(reduce_retracing=True)
++        def shapley_sample_tf_with_ds(ops, val_images, val_labels):
++            if shapley_split is not None:  # iacstudio: frozen encoder evaluated once for all coalitions of the sample
++                val_images = shapley_split[0](tf.cast(val_images, tf.float32), training=False)
++            return tf.map_fn(lambda x: compute_shapley_for_operation_tf_with_ds(x, val_images, val_labels), ops,
++                             fn_output_signature=tf.float32)
++
+         def pruning_by_shapley_values(shapley_values, val_dataset, chart_betas_weights_mask, chart_alphas_weights_mask):
+-            max_zeros_per_segment = {
+-                (0, 1): 0,
+-                (2, 4): 1,
+-                (5, 8): 2,
+-                (9, 13): 3
+-            }
+ 
+             def calculate_zscore(data):
+                 mean = np.mean(data)
+@@ -616,155 +826,6 @@
+ 
+                 return alphas_weights_mask, betas_weights_mask
+ 
+-            @tf.function
+-            def random_edges_tf(mask):
+-                arr = tf.zeros_like(mask, dtype=tf.int32)
+-                arr = tf.tensor_scatter_nd_update(arr, [[0], [1]], [1, 1])
+-
+-                def set_values(start, end):
+-                    nonlocal arr
+-                    indices = tf.where(mask[start:end + 1] == 1)[:, 0] + start
+-                    ones = tf.random.uniform((), minval=2, maxval=tf.size(indices) + 1, dtype=tf.int32)
+-                    current_zeros = tf.reduce_sum(1 - mask[start:end + 1])
+-                    max_zeros = tf.constant(max_zeros_per_segment[(start, end)])
+-
+-                    def preserve_mask():
+-                        updated_arr = tf.cast(tf.tensor_scatter_nd_update(
+-                            arr,
+-                            tf.cast(tf.range(start, end + 1)[:, tf.newaxis], dtype=tf.int32),
+-                            tf.cast(mask[start:end + 1], dtype=tf.int32)
+-                        ), dtype=tf.int32)
+-                        return updated_arr
+-
+-                    def randomize_values():
+-                        selected_indices = tf.random.shuffle(indices)[:ones]
+-                        selected_indices_expanded = tf.expand_dims(selected_indices, axis=-1)
+-                        updated_arr = tf.cast(tf.tensor_scatter_nd_update(
+-                            arr,
+-                            tf.cast(selected_indices_expanded, dtype=tf.int32),
+-                            tf.ones_like(selected_indices, dtype=tf.int32)
+-                        ), dtype=tf.int32)
+-                        return updated_arr
+-
+-                    arr = tf.cond(current_zeros >= max_zeros, preserve_mask, randomize_values)
+-
+-                set_values(2, 4)
+-                set_values(5, 8)
+-                set_values(9, 13)
+-                return arr
+-
+-            @tf.function
+-            def random_operations_tf(op_mask, edges):
+-                arr = tf.zeros_like(op_mask, dtype=tf.int32)
+-                for i in tf.range(tf.shape(op_mask)[0]):
+-                    if edges[i] == 1:
+-                        indices = tf.where(op_mask[i] == 1)[:, 0]
+-                        if tf.size(indices) > 1:
+-                            ones = tf.random.uniform((), minval=1, maxval=tf.size(indices) + 1, dtype=tf.int32)
+-                            shuffled_indices = tf.random.shuffle(indices)
+-                            selected_indices = shuffled_indices[:ones]
+-                            row_indices = tf.fill((tf.size(selected_indices),), i)
+-                            full_indices = tf.stack(
+-                                [tf.cast(row_indices, tf.int32), tf.cast(selected_indices, tf.int32)], axis=-1)
+-                            updates = tf.ones_like(selected_indices, dtype=tf.int32)
+-                            arr = tf.tensor_scatter_nd_update(
+-                                arr,
+-                                tf.cast(full_indices, dtype=tf.int32),
+-                                tf.cast(updates, dtype=tf.int32),
+-                            )
+-                        else:
+-                            arr = tf.tensor_scatter_nd_update(
+-                                arr,
+-                                tf.cast(tf.expand_dims(tf.range(i, i + 1), axis=-1), dtype=tf.int32),
+-                                tf.cast(tf.expand_dims(op_mask[i], axis=0), dtype=tf.int32)
+-                            )
+-                return arr
+-
+-            @tf.function
+-            def compute_shapley_for_operation_tf(inputs, val_images, val_labels):
+-                val_images = tf.cast(val_images, tf.float32)
+-                val_labels = tf.cast(val_labels, tf.int32)
+-
+-                edge = tf.cast(inputs[0], dtype=tf.int32)
+-                op = tf.cast(inputs[1], dtype=tf.int32)
+-
+-                selected_edges = random_edges_tf(self.network.betas_weights_mask)
+-                selected_operations = random_operations_tf(self.network.alphas_weights_mask, selected_edges)
+-
+-                selected_operations = tf.tensor_scatter_nd_update(
+-                    selected_operations,
+-                    tf.cast([[edge, op]], dtype=tf.int32),
+-                    tf.constant([0], dtype=tf.int32)
+-                )
+-                selected_edges = tf.tensor_scatter_nd_update(
+-                    selected_edges,
+-                    tf.cast([[edge]], dtype=tf.int32),
+-                    tf.cast([tf.reduce_any(tf.cast(selected_operations[edge], tf.bool))], dtype=tf.int32)
+-                )
+-                results = self.network.model((val_images, selected_operations, selected_edges), training=False)
+-                without_op_loss = self.loss_fn(val_labels, results)
+-
+-                selected_operations = tf.tensor_scatter_nd_update(
+-                    selected_operations,
+-                    tf.cast([[edge, op]], dtype=tf.int32),
+-                    tf.constant([1], dtype=tf.int32)
+-                )
+-                selected_edges = tf.tensor_scatter_nd_update(
+-                    selected_edges,
+-                    tf.cast([[edge]], dtype=tf.int32),
+-                    tf.constant([1], dtype=tf.int32)
+-                )
+-                results = self.network.model((val_images, selected_operations, selected_edges), training=False)
+-                with_op_loss = self.loss_fn(val_labels, results)
+-
+-                return without_op_loss - with_op_loss
+-
+-            @tf.function
+-            def compute_shapley_for_operation_tf_with_ds(inputs, val_images, val_labels):
+-                def _multi_head_loss(images, targets, so, se):
+-                    results = self.network.model((images, so, se), training=False)
+-                    return Architect._deep_supervision_loss(targets, results, self.loss_fns, self.loss_weights)
+-
+-
+-                val_images = tf.cast(val_images, tf.float32)
+-                val_labels = tf.nest.map_structure(lambda x: tf.cast(x, tf.int32), val_labels)
+-
+-                edge = tf.cast(inputs[0], dtype=tf.int32)
+-                op = tf.cast(inputs[1], dtype=tf.int32)
+-
+-                selected_edges = random_edges_tf(self.network.betas_weights_mask)
+-                selected_operations = random_operations_tf(self.network.alphas_weights_mask, selected_edges)
+-
+-                selected_operations = tf.tensor_scatter_nd_update(
+-                    selected_operations,
+-                    tf.cast([[edge, op]], dtype=tf.int32),
+-                    tf.constant([0], dtype=tf.int32)
+-                )
+-                selected_edges = tf.tensor_scatter_nd_update(
+-                    selected_edges,
+-                    tf.cast([[edge]], dtype=tf.int32),
+-                    tf.cast([tf.reduce_any(tf.cast(selected_operations[edge], tf.bool))], dtype=tf.int32)
+-                )
+-                # results = self.network.model((val_images, selected_operations, selected_edges), training=False)
+-                # without_op_loss = self.loss_fn(val_labels, results)
+-                without_op_loss = _multi_head_loss(val_images, val_labels, selected_operations, selected_edges)
+-
+-                selected_operations = tf.tensor_scatter_nd_update(
+-                    selected_operations,
+-                    tf.cast([[edge, op]], dtype=tf.int32),
+-                    tf.constant([1], dtype=tf.int32)
+-                )
+-                selected_edges = tf.tensor_scatter_nd_update(
+-                    selected_edges,
+-                    tf.cast([[edge]], dtype=tf.int32),
+-                    tf.constant([1], dtype=tf.int32)
+-                )
+-                # results = self.network.model((val_images, selected_operations, selected_edges), training=False)
+-                # with_op_loss = self.loss_fn(val_labels, results)
+-                with_op_loss = _multi_head_loss(val_images, val_labels, selected_operations, selected_edges)
+-
+-                return without_op_loss - with_op_loss
+-
+             alphas_weights_mask_np = self.network.alphas_weights_mask.numpy()
+             betas_weights_mask_np = self.network.betas_weights_mask.numpy()
+ 
+@@ -810,19 +871,13 @@
+             for _ in range(self.monte_carlo_samples):
+                 val_images, val_labels = next(val_dataset)
+                 if self.network.backbone_name == 'nnunet':
+-                    results = tf.map_fn(
+-                        lambda x: compute_shapley_for_operation_tf_with_ds(x, val_images, val_labels),
+-                        tf.convert_to_tensor(ops_to_analyze),
+-                        fn_output_signature=tf.float32
+-                    )
++                    results = shapley_sample_tf_with_ds(  # iacstudio: compiled sample (was an eager tf.map_fn)
++                        tf.convert_to_tensor(ops_to_analyze), val_images, val_labels)
+                 else:
+                     if len(val_labels) > 1:
+                         val_labels = val_labels[0]
+-                    results = tf.map_fn(
+-                        lambda x: compute_shapley_for_operation_tf(x, val_images, val_labels),
+-                        tf.convert_to_tensor(ops_to_analyze),
+-                        fn_output_signature=tf.float32
+-                    )
++                    results = shapley_sample_tf(  # iacstudio: compiled sample (was an eager tf.map_fn)
++                        tf.convert_to_tensor(ops_to_analyze), val_images, val_labels)
+                 tmp.extend(list(zip(ops_to_analyze, results)))
+                 prog.next_simple()
+             prog.end_simple()
+--- a/src/cnn/utils/cell.py
++++ b/src/cnn/utils/cell.py
+@@ -6,6 +6,7 @@
+ 
+ from src.cnn.utils.mixed_operations import MixedOp
+ from src.cnn.utils.operations.consts import *
++from src.cnn.utils.operations import consts as _consts  # iacstudio
+ from src.cnn.utils.operations.modules import DARTS_OPS, Convolution2D
+ 
+ # NUM_FILTERS_CELL = 16
+@@ -19,6 +20,11 @@
+         self._init_preprocessing_ops()
+         self._init_main_ops()
+ 
++    def _inner_filters(self):
++        # iacstudio: inner width of the cell (input adapters and operations); upstream num_filters // 4
++        m = getattr(_consts, 'CELL_WIDTH_MULTIPLIER_2D', 1)
++        return self.num_filters // 4 if m == 1 else max(1, int(round(self.num_filters * m / 4)))
++
+     """
+     def build(self, input_shape):
+         super(BaseCell, self).build(input_shape)
+@@ -28,7 +34,7 @@
+ 
+     def _init_preprocessing_ops(self):
+         self.preprocessing_module_in_0 = Convolution2D(
+-            num_filters=self.num_filters // 4, # NUM_FILTERS_CELL,
++            num_filters=self._inner_filters(),  # iacstudio: was self.num_filters // 4
+             kernel_size=1,
+             stride=1,
+             padding='valid',
+@@ -37,7 +43,7 @@
+             name=self.name + "_conv_1"
+         )
+         self.preprocessing_module_in_1 = Convolution2D(
+-            num_filters=self.num_filters // 4, # NUM_FILTERS_CELL,
++            num_filters=self._inner_filters(),  # iacstudio: was self.num_filters // 4
+             kernel_size=1,
+             stride=1,
+             padding='valid',
+@@ -116,7 +122,7 @@
+         nodes_edges = [0, 2, 3, 4]
+         for key, name, idx in zip(nodes, op_names, indices):
+             op = DARTS_OPS[name](
+-                num_filters=self.num_filters // 4, # NUM_FILTERS_CELL,
++                num_filters=self._inner_filters(),  # iacstudio: was self.num_filters // 4
+                 stride=1,
+                 name=self.name + '_' + str(idx + sum(nodes_edges[:key+1])) + '_' + name
+             )
+@@ -337,7 +343,7 @@
+         for i in range(self.num_nodes):
+             for j in range(2 + i):
+                 self.ops.append(MixedOp(
+-                    num_filters=self.num_filters // 4, # NUM_FILTERS_CELL,
++                    num_filters=self._inner_filters(),  # iacstudio: was self.num_filters // 4
+                     stride=1,
+                     name=self.name + '_' + str(offset + j)
+                 ))
+--- a/src/cnn/utils/mixed_operations.py
++++ b/src/cnn/utils/mixed_operations.py
+@@ -47,7 +47,9 @@
+         x_1 = x[:, :, :, :x.shape[-1] // self.k]
+         x_2 = x[:, :, :, x.shape[-1] // self.k:]
+         def split_alphas_weights(alphas_weights):
+-            return tf.split(alphas_weights, num_or_size_splits=len(PRIMITIVES))
++            # iacstudio: scalar weights (same values); with a (None,)-shaped weight Keras 3 cannot infer the channels
++            # of the 1-channel partial operations of the last 2D nnU-Net level (K > 1) for channel_shuffle.
++            return [tf.reshape(w, []) for w in tf.split(alphas_weights, num_or_size_splits=len(PRIMITIVES))]
+         alphas_weights_splitted = tf.keras.layers.Lambda(split_alphas_weights)(alphas_weights)
+         x_1 = tf.keras.layers.Identity(name=self.name + "_partial_input")(x_1)
+         x_1 = tf.keras.layers.Add(name=self.name + "_add")([w * op(x_1) for w, op in zip(alphas_weights_splitted, self.ops)])
+--- a/src/cnn/utils/network.py
++++ b/src/cnn/utils/network.py
+@@ -14,9 +14,32 @@
+ from src.cnn.utils.unet.model import BaseUNet
+ from src.cnn.utils.operations.modules import SplitSoftmax, StrengthOpWeightLayer, CustomMaskedSoftmax
+ from src.cnn.utils.operations.consts import PRIMITIVES, CELL_OP_THRESHOLD, Genotype, CHANNEL_PROPORTION_COEFFICIENT
++from src.cnn.utils.operations import consts as _consts  # iacstudio
++
++
++def _no_cell_level(backbone_name, i, n):  # iacstudio
++    """True for the NO_CELL_TOP_LEVELS_2D highest-resolution skip levels of the 2D nnU-Net (decoder order: deepest
++    first); these keep the plain concatenation. 0 (default) = a cell on every level, as the reference code."""
++    k = int(getattr(_consts, 'NO_CELL_TOP_LEVELS_2D', 0) or 0)
++    return backbone_name == 'nnunet' and i >= n - k
+ 
+ from src.cnn.utils.nnunet.base_model import nnUnet
+ 
++
++def _is_cell_name(name):  # iacstudio
++    return any(t in (name or "") for t in ("cell", "alphas", "betas"))
++
++
++def freeze_all_but_cells(layer):  # iacstudio
++    """Make every layer that holds no cell / architecture weight non-trainable; layers containing cells are descended."""
++    if not _is_cell_name(layer.name) and not any(_is_cell_name(getattr(w, "path", w.name)) for w in layer.weights):
++        layer.trainable = False
++        return
++    for sub in list(getattr(layer, "_layers", None) or getattr(layer, "layers", None) or []):
++        if sub is not layer:
++            freeze_all_but_cells(sub)
++
++
+ class BaseNetwork:
+     def __init__(self, input_shape=(32, 32, 3), num_filters_list=None, num_classes=4, encoder_block_size=2,
+                  decoder_block_size=2, activation='relu', output_activation='softmax', batch_normalization=True,
+@@ -189,23 +212,9 @@
+                 self.model.load_weights(self.u_net_weights_path, skip_mismatch=True)
+ 
+         if self.freeze_u_net:
+-            layers = [v for v in self.model.layers if 'alphas' not in v.name and 'betas' not in v.name and 'cell' not in v.name]
+-            _layers = []
+-            change = True
+-            while change:
+-                change = False
+-                for layer in layers:
+-                    try:
+-                        for _l in layer.layers:
+-                            _layers.append(_l)
+-                            change = True
+-                    except Exception as e:
+-                        _layers.append(layer)
+-                layers = _layers
+-                _layers = []
+-            for layer in _layers:
+-                if not isinstance(layer, tf.keras.layers.BatchNormalization):
+-                    layer.trainable = False
++            # iacstudio: freeze every non-cell layer; only the cells (and alphas/betas) stay trainable, and the
++            # BatchNormalization layers of the U-Net keep fixed statistics, as in network_3d.py.
++            freeze_all_but_cells(self.model)
+ 
+     def load_weights(self, filepath):
+         with h5py.File(filepath, 'r') as f:
+@@ -239,6 +248,9 @@
+         else:
+             num_filters_list = self.num_filters_list[1:-1][::-1]
+         for i, filters in enumerate(num_filters_list):
++            if _no_cell_level(self.backbone_name, i, len(num_filters_list)):  # iacstudio
++                self.cells.append(None)
++                continue
+             if self.att_u_net_gate:
+                 _cell = AttentionUNetGateCell(
+                     num_filters=filters,
+@@ -396,23 +408,9 @@
+             restore.restore(tf.train.latest_checkpoint(self.cell_weights_path))
+ 
+         if self.freeze_u_net:
+-            layers = [v for v in self.model.layers if ('alphas' not in v.name and 'betas' not in v.name and 'cell' not in v.name) or (hasattr(v, 'path') and v.path and 'alphas' not in v.path and 'betas' not in v.path and 'cell' not in v.path)]
+-            _layers = []
+-            change = True
+-            while change:
+-                change = False
+-                for layer in layers:
+-                    try:
+-                        for _l in layer.layers:
+-                            _layers.append(_l)
+-                            change = True
+-                    except Exception as e:
+-                        _layers.append(layer)
+-                layers = _layers
+-                _layers = []
+-            for layer in _layers:
+-                if not isinstance(layer, tf.keras.layers.BatchNormalization):
+-                    layer.trainable = False
++            # iacstudio: freeze every non-cell layer; only the cells (and alphas/betas) stay trainable, and the
++            # BatchNormalization layers of the U-Net keep fixed statistics, as in network_3d.py.
++            freeze_all_but_cells(self.model)
+ 
+         if init_cells:
+             self.layers_to_save = self.model.layers + [self.alphas_weights_mask, self.alphas_weights, self.betas_weights_mask, self.betas_weights] #[l for l in self.model.layers if 'cell' in l.name]
+@@ -463,6 +461,9 @@
+         else:
+             num_filters_list = self.num_filters_list[1:-1][::-1]
+         for i, filters in enumerate(num_filters_list):
++            if _no_cell_level(self.backbone_name, i, len(num_filters_list)):  # iacstudio
++                self.cells.append(None)
++                continue
+             _cell = Cell(
+                 num_nodes=self.num_nodes,
+                 num_reduction_nodes=self.num_reduction_nodes,
+--- a/src/cnn/utils/nnunet/base_model.py
++++ b/src/cnn/utils/nnunet/base_model.py
+@@ -86,7 +86,7 @@
+                 padding="same",
+                 name=f"{self.name}_decoder_{len(skips) - idx + 1}_transpose"
+             )(x)
+-            if self.cells:
++            if self.cells and self.cells[idx] is not None:  # iacstudio: None = no cell on this level
+                 if len(self.cells[idx]) == 1:
+                     cell = self.cells[idx][0]
+                     x = cell([x, skip])
+--- a/src/cnn/utils/nnunet/loss.py
++++ b/src/cnn/utils/nnunet/loss.py
+@@ -58,6 +58,7 @@
+     exclude_background: bool = True,
+ ) -> tf.Tensor:
+     """Soft‑Dice metric *per sample*, averaged over present classes."""
++    y_pred = tf.cast(y_pred, y_true.dtype)  # iacstudio: float16 outputs under the mixed_float16 policy
+     if exclude_background:
+         y_true = y_true[..., 1:]
+         y_pred = y_pred[..., 1:]
+@@ -80,6 +81,7 @@
+ 
+ 
+ def categorical_ce(y_true: tf.Tensor, y_pred: tf.Tensor) -> tf.Tensor:
++    y_pred = tf.cast(y_pred, y_true.dtype)  # iacstudio: float16 outputs under the mixed_float16 policy
+     loss = tf.keras.losses.categorical_crossentropy(y_true, y_pred)
+     return tf.reduce_mean(loss)
+ 
+--- a/src/cnn/utils/operations/consts.py
++++ b/src/cnn/utils/operations/consts.py
+@@ -62,5 +62,14 @@
+ 
+ CELL_OP_THRESHOLD = 0.3
+ CHANNEL_PROPORTION_COEFFICIENT = 1
++# iacstudio: multiplier of the inner width of the 2D cells (num_filters // 4 upstream, i.e. 1/8 of the skip channels in
++# the 2D nnU-Net); the cell output width is unchanged. 1 = reference code. Set by the iacstudio driver.
++CELL_WIDTH_MULTIPLIER_2D = 1
++# iacstudio: number of highest-resolution skip levels of the 2D nnU-Net without a cell (plain concatenation there);
++# 0 = a cell on every level (reference code). Set by the iacstudio driver.
++NO_CELL_TOP_LEVELS_2D = 0
++# iacstudio: edge (beta) normalisation; 'capped_tan' = StrengthEdgeWeightLayer + CustomSoftmaxLayer as in the 2024 code
++# used for the IEEE Access paper, 'softmax' = masked softmax of the current code. Set by the iacstudio driver.
++BETA_NORMALIZATION = 'softmax'
+ 
+ Genotype = namedtuple('Genotype', 'normal normal_concat')
+--- a/src/cnn/utils/operations/modules.py
++++ b/src/cnn/utils/operations/modules.py
+@@ -2,6 +2,7 @@
+ import tensorflow as tf
+ 
+ from src.cnn.utils.operations.consts import PRIMITIVES
++from src.cnn.utils.operations import consts as _consts  # iacstudio
+ 
+ UNET_DARTS_OPS = {
+     'none': lambda num_filters, stride, name:
+@@ -606,8 +607,16 @@
+         super(SplitSoftmax, self).__init__(name=name, **kwargs)
+         self.splits_size = list(splits_size)
+         self.softmax_op = CustomMaskedSoftmax(self.name + '_masked_softmax_op')
++        # iacstudio: optional capped-tan edge weights (2024 code of the IEEE Access paper; masks not used there)
++        self.capped = _consts.BETA_NORMALIZATION == 'capped_tan'
++        if self.capped:
++            self.capped_softmax_op = CustomSoftmaxLayer(name=self.name + "_capped_softmax")
++            self.strength_op = StrengthEdgeWeightLayer(name=self.name + "_strength")
+ 
+     def call(self, inputs, mask, *args, **kwargs):
++        if self.capped:  # iacstudio
++            return tf.concat([self.capped_softmax_op(self.strength_op(s)) for s in tf.split(inputs, self.splits_size)],
++                             axis=0)
+         return tf.concat([
+             self.softmax_op(s, m) for s, m in zip(tf.split(inputs, self.splits_size), tf.split(mask, self.splits_size))
+         ], axis=0)
+--- a/src/cnn/utils/dataset/generators/acdc_tfrecords.py
++++ b/src/cnn/utils/dataset/generators/acdc_tfrecords.py
+@@ -77,16 +77,16 @@
+         return one_hot(lbl_slices, num_classes=self.num_classes)
+ 
+ 
+-def test():
++def test():  # iacstudio: neutral example paths (upstream: the author's local data and output folders)
+     acdc = ACDCTFRecordsGenerator(
+-        data_path='/media/erydan/DataBackup/HDD/U-NET-DARTS/data/acdc_2017/train/',
++        data_path='/path/to/data/acdc_2017/train/',
+         validation_part=0.2,
+         shuffle=True,
+         standardize=False,
+         normalize=True,
+         crop=True
+     )
+-    acdc.generate_tfrecords('/home/erydan/tfrecords/acdc_2017/tfrecords')
++    acdc.generate_tfrecords('/path/to/tfrecords/acdc_2017/tfrecords')
+ 
+ if __name__ == '__main__':
+     test()
+--- a/src/cnn/utils/dataset/generators/amos_tfrecords.py
++++ b/src/cnn/utils/dataset/generators/amos_tfrecords.py
+@@ -83,16 +83,16 @@
+         return one_hot(lbl_slices, num_classes=self.num_classes)
+ 
+ 
+-def test():
++def test():  # iacstudio: neutral example paths (upstream: the author's local data and output folders)
+     amos = AMOSTFRecordsGenerator(
+-        data_path='/media/erydan/DataBackup/HDD/U-NET-DARTS/data/amos_2022/train/',
++        data_path='/path/to/data/amos_2022/train/',
+         validation_part=0.2,
+         shuffle=True,
+         standardize=False,
+         normalize=True,
+         crop=True
+     )
+-    amos.generate_tfrecords('/home/erydan/tfrecords/amos_2022/tfrecords')
++    amos.generate_tfrecords('/path/to/tfrecords/amos_2022/tfrecords')
+ 
+ 
+ if __name__ == '__main__':
+--- a/src/cnn/utils/dataset/generators/kits_tfrecords.py
++++ b/src/cnn/utils/dataset/generators/kits_tfrecords.py
+@@ -80,16 +80,16 @@
+     def process_labels(self, lbl_slices):
+         return one_hot(lbl_slices, num_classes=self.num_classes)
+ 
+-def test():
++def test():  # iacstudio: neutral example paths (upstream: the author's local data and output folders)
+     amos = KiTSTFRecordsGenerator(
+-        data_path='/media/erydan/DataBackup/HDD/U-NET-DARTS/data/kits_2023/train/',
++        data_path='/path/to/data/kits_2023/train/',
+         validation_part=0.2,
+         shuffle=True,
+         standardize=False,
+         normalize=True,
+         crop=True
+     )
+-    amos.generate_tfrecords('/home/erydan/tfrecords/kits_2023/tfrecords')
++    amos.generate_tfrecords('/path/to/tfrecords/kits_2023/tfrecords')
+ 
+ 
+ if __name__ == '__main__':
+--- a/src/cnn/utils/dataset/generators/brats_tfrecords.py
++++ b/src/cnn/utils/dataset/generators/brats_tfrecords.py
+@@ -72,16 +72,16 @@
+         return one_hot(lbl_slices, num_classes=self.num_classes)
+ 
+ 
+-def test():
++def test():  # iacstudio: neutral example paths (upstream: the author's local data and output folders)
+     brats = BraTSTFRecordsGenerator(
+-        data_path='/media/erydan/DataBackup/HDD/U-NET-DARTS/data/brats_2023/train/',
++        data_path='/path/to/data/brats_2023/train/',
+         validation_part=0.2,
+         shuffle=True,
+         standardize=False,
+         normalize=True,
+         crop=True
+     )
+-    brats.generate_tfrecords('/home/erydan/tfrecords/brats_2023/tfrecords')
++    brats.generate_tfrecords('/path/to/tfrecords/brats_2023/tfrecords')
+ 
+ 
+ if __name__ == '__main__':

@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "IAC Studio: implantable adaptive cells for pretrained U-Net and nnU-Net segmentation models"
+version: 0.1.0
+license: MIT
+authors:
+  - family-names: Benedykciuk
+    given-names: Emil
+keywords:
+  - medical image segmentation
+  - neural architecture search
+  - nnU-Net
+  - skip connections
+references:
+  - type: article
+    title: "Implantable Adaptive Cells in U-Net Skip Connections: Low-Compute Retrofit for Medical Segmentation"
+    authors:
+      - family-names: Benedykciuk
+        given-names: Emil
+      - family-names: Denkowski
+        given-names: Marcin
+      - family-names: Wójcik
+        given-names: Grzegorz
+    journal: "IEEE Access"
+    year: 2026
+    doi: 10.1109/ACCESS.2026.3663864

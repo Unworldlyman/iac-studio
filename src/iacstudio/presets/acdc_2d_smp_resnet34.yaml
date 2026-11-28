@@ -1,0 +1,47 @@
+# U-Net with an ImageNet-pretrained ResNet-34 encoder (segmentation_models_pytorch), i.e. one point of the
+# 2D backbone grid. The reference U-Net is fine-tuned on the dataset first, then frozen for the IAC search.
+# Replace the dataset root with the path on the execution host.
+name: acdc-2d-resnet34
+output_dir: ~/iacstudio-runs/acdc-2d-resnet34
+dataset:
+  kind: acdc
+  root: /data/ACDC/database/training
+  dimensionality: 2
+  patch_size:
+  - 128
+  - 128
+backbone:
+  kind: smp_unet
+  encoder_name: resnet34
+  encoder_weights: imagenet
+cell:
+  partial_channels: 4  # PC-DARTS K = 4 in the 2D experiments of the IAC papers
+  beta_normalization: capped_tan  # edge normalisation of the published IAC experiments (IEEE Access)
+search:
+  batch_size: 64
+  warmup_epochs: 15
+  iac_epochs: 200
+train:
+  epochs: 100
+  batch_size: 64
+reference:
+  epochs: 100
+  batch_size: 64
+  augmentation: light
+runtime:
+  seeds:
+  - 1
+variants:
+- name: iac
+  description: 'IAC: full differentiable search (fixed 200-epoch budget)'
+  default:
+    method: iac
+- name: iac-shapley
+  description: 'IAC with Shapley-guided pruning of operations and edges (Scientific Reports 2026)'
+  default:
+    method: iac_shapley
+- name: iac-lth
+  description: '[experimental: IAC-LTH preprint arXiv:2604.14849, not peer-reviewed] IAC-LTH: JS-stability pruning with early termination'
+  enabled: false
+  default:
+    method: iac_lth
