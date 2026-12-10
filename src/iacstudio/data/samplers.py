@@ -32,8 +32,10 @@ def pad_to(image: np.ndarray, label: np.ndarray, size) -> tuple[np.ndarray, np.n
 
 
 def crop_patch(image: np.ndarray, label: np.ndarray, size, rng: np.random.Generator | None, p_fg: float,
-               deterministic: bool = False) -> tuple[np.ndarray, np.ndarray]:
-    """Crop ``size`` around a foreground voxel with probability ``p_fg`` (otherwise uniformly)."""
+               deterministic: bool = False, class_balanced: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Crop ``size`` around a foreground voxel with probability ``p_fg`` (otherwise uniformly).
+
+    ``class_balanced``: the voxel is drawn from a uniformly drawn class of the case instead of all foreground."""
     image, label = pad_to(image, label, size)
     shape = np.asarray(label.shape)
     size = np.asarray(size)
@@ -42,7 +44,12 @@ def crop_patch(image: np.ndarray, label: np.ndarray, size, rng: np.random.Genera
         coords = np.argwhere(label > 0)
         center = coords.mean(axis=0).astype(int) if len(coords) else shape // 2
     elif rng is not None and rng.random() < p_fg:
-        fg = np.argwhere(label > 0)
+        if class_balanced:
+            present = np.unique(label)
+            present = present[present > 0]
+            fg = np.argwhere(label == rng.choice(present)) if len(present) else present
+        else:
+            fg = np.argwhere(label > 0)
         center = fg[rng.integers(len(fg))] if len(fg) else None
         if center is None:
             fg = None
@@ -105,8 +112,9 @@ class PatchDataset3D(Dataset):
     """Random 3D patches (one sample = one patch from a uniformly drawn case)."""
 
     def __init__(self, cases: list[CaseEntry], patch_size, augmentation: str = "none", p_fg: float = 0.33,
-                 length: int = 250, deterministic: bool = False, seed: int = 0):
+                 length: int = 250, deterministic: bool = False, seed: int = 0, class_balanced: bool = False):
         self.cases = cases
+        self.class_balanced = class_balanced
         self.patch_size = tuple(patch_size)
         self.augmentation = augmentation
         self.p_fg = p_fg
@@ -127,7 +135,8 @@ class PatchDataset3D(Dataset):
         # crop a slightly larger region first so that spatial augmentation does not need the full volume
         margin = [int(s * 0.25) if self.augmentation != "none" and not self.deterministic else 0 for s in self.patch_size]
         big = [s + 2 * m for s, m in zip(self.patch_size, margin)]
-        image, label = crop_patch(np.asarray(img), np.asarray(lbl), big, rng, self.p_fg, self.deterministic)
+        image, label = crop_patch(np.asarray(img), np.asarray(lbl), big, rng, self.p_fg, self.deterministic,
+                                  self.class_balanced)
         image, label = augment(image.astype(np.float32), label, rng, "none" if self.deterministic else self.augmentation)
         if any(margin):
             sl = tuple(slice(m, m + s) for m, s in zip(margin, self.patch_size))

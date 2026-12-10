@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import json
+import sys
 import time
 import zlib
 from pathlib import Path
@@ -128,6 +129,15 @@ class StudyRunner:
         (self.out / "environment.json").write_text(json.dumps(environment_info(), indent=2))
         ev.emit("study_start", name=cfg.name, device=str(self.device), output_dir=str(self.out),
                 variants=[v.name for v in variant_order(cfg)], seeds=cfg.runtime.seeds)
+        if self.device.type == "cpu" and cfg.runtime.device == "auto":
+            msg = ("no CUDA GPU is available (torch.cuda.is_available() is False); the study runs on the CPU, which is "
+                   "much slower. Check the NVIDIA driver (nvidia-smi), or set runtime.device: cpu if this is intended.")
+            if cfg.runtime.require_gpu:
+                msg += " Stopped because runtime.require_gpu is set."
+                ev.emit("error", message=msg)
+                raise RuntimeError(msg)
+            ev.log(f"WARNING: {msg}")
+            print(f"WARNING: {msg}", file=sys.stderr, flush=True)
         from iacstudio.experimental import experimental_usage
 
         for msg in experimental_usage(cfg):

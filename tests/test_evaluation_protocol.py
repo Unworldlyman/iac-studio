@@ -92,3 +92,31 @@ def test_residual_fusion_starts_as_the_reference_concatenation():
     out.sum().backward()
     assert f.gate.grad is not None and f.gate.grad.abs().sum() > 0  # the gate learns from the first step
     assert CellFusion(cell)(dec, skip).shape == out.shape
+
+
+def test_gt_present_classes_ignore_a_class_absent_from_the_label():
+    gt = np.zeros((4, 20, 20), np.uint8)
+    gt[1:3, 5:10, 5:10] = 1
+    pred = gt.copy()
+    pred[1:3, 12:16, 12:16] = 2  # class 2 predicted, absent from the ground truth
+    m = case_metrics(pred, gt, 3, (2.0, 1.0, 1.0))
+    assert m["per_class"][2]["dice"] == 0.0 and m["dice"] == 0.5
+    m = case_metrics(pred, gt, 3, (2.0, 1.0, 1.0), classes="gt_present")
+    assert math.isnan(m["per_class"][2]["dice"]) and math.isnan(m["per_class"][2]["hd95"])
+    assert m["dice"] == 1.0 and m["hd95"] == 0.0
+
+
+def test_nnunet_preprocessed_group_regex(tmp_path):
+    """ACDC in nnU-Net format has two cases (frames) per patient; group_regex keeps them in one split part."""
+    import json
+    from iacstudio.data import readers
+    (tmp_path / "dataset.json").write_text(json.dumps({"channel_names": {"0": "MRI"}, "labels": {"background": 0, "LV": 1}}))
+    folder = tmp_path / "nnUNetPlans_2d"
+    folder.mkdir()
+    for c in ("patient001_frame01", "patient001_frame12", "patient002_frame01"):
+        (folder / f"{c}.b2nd").touch()
+        (folder / f"{c}_seg.b2nd").touch()
+    recs, _ = readers.read_nnunet_preprocessed(tmp_path, group_regex=r"^patient\d+")
+    assert [r.group for r in recs] == ["patient001", "patient001", "patient002"]
+    recs, _ = readers.read_nnunet_preprocessed(tmp_path)
+    assert len({r.group for r in recs}) == 3

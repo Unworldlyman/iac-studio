@@ -415,7 +415,7 @@ class TFStudyRunner:
         for c in res["cases"]:
             with np.load(c["file"]) as d:
                 m = case_metrics(d["pred"], d["gt"], int(res["num_classes"]), tuple(float(v) for v in d["spacing"]),
-                                 ev_cfg.hd95, ev_cfg.hd95_empty)
+                                 ev_cfg.hd95, ev_cfg.hd95_empty, ev_cfg.classes)
             rows.append(case_row(c["case_id"], c["group"], m, c.get("seconds")))
         seconds = [c["seconds"] for c in res["cases"] if c.get("seconds") is not None]
         return write_eval_outputs(rows, app_eval_dir, tf_name, ev_cfg.hd95, float(np.mean(seconds)) if seconds else None,

@@ -67,7 +67,8 @@ class DatasetConfig(_Model):
     target_spacing: list[float] | Literal["median"] | None = Field(None, description="Optional resampling (z, y, x).")
     slice_axis: Literal["auto", 0, 1, 2] = Field("auto", description="Array axis used as Z (auto: largest voxel spacing).")
     case_filter: str | None = Field(None, description="Optional regular expression selecting case ids.")
-    group_regex: str | None = Field(None, description="nnunet_raw: regex extracting the patient id from a case id.")
+    group_regex: str | None = Field(None, description="nnunet_raw / nnunet_preprocessed: regex extracting the patient id from a case id "
+                               "(e.g. ^patient\\d+ for ACDC, whose two frames per patient are separate nnU-Net cases).")
     max_cases: int | None = Field(None, ge=2, description="Use only the first N patients (quick experiments).")
     background_slice_fraction: float = Field(0.2, ge=0.0, le=1.0, description="2D: fraction of background-only slices kept.")
     cache_slices: Literal["all", "used", "foreground_crops"] = Field(
@@ -78,7 +79,17 @@ class DatasetConfig(_Model):
         "bounding box of its labels (slices where the crop does not fit are dropped), float16, as the TF generators "
         "with crop=True between 485bd8e (2024-09) and 17a9cf3 (2025-08). With used / foreground_crops the evaluation "
         "covers the stored slices only and HD95 is not computed.")
-    foreground_probability: float = Field(0.66, ge=0.0, le=1.0, description="Probability of foreground-centred patches.")
+    ct_statistics: dict[Literal["lower", "upper", "mean", "std"], float] | None = Field(
+        None, description="Fixed intensity statistics (lower, upper, mean, std) of the ct normalisation, for all CT "
+        "channels, e.g. from the plan of a published run. None: computed from the foreground of the training cases. "
+        "Check the computed values (ct_statistics in the cache index) when a dataset mixes CT and MR.")
+    foreground_probability: float = Field(0.66, ge=0.0, le=1.0, description="2D: probability of foreground-centred patches.")
+    foreground_probability_3d: float = Field(
+        0.33, ge=0.0, le=1.0, description="3D: probability of foreground-centred training patches. The TensorFlow 3D "
+        "code uses 0.66, for AMOS 0.75.")
+    class_balanced_foreground: bool = Field(
+        False, description="3D: draw the class of a foreground-centred training patch first (uniformly among the classes "
+        "of the case), then one of its voxels, as the TensorFlow 3D code for AMOS. Off: any foreground voxel.")
     train_crop: Literal["random", "fixed"] = Field(
         "random", description="2D training patches. random: a new patch for every sample (centred on a random foreground "
         "pixel with foreground_probability, otherwise anywhere in the slice), samples shuffled. fixed: as the 2D scripts "
@@ -101,6 +112,13 @@ class DatasetConfig(_Model):
     def _check_dims(self):
         if self.cache_slices != "all" and self.dimensionality != 2:
             raise ValueError("dataset.cache_slices used / foreground_crops are for 2D datasets")
+        if self.class_balanced_foreground and self.dimensionality != 3:
+            raise ValueError("dataset.class_balanced_foreground is for 3D datasets")
+        if self.ct_statistics is not None:
+            if set(self.ct_statistics) != {"lower", "upper", "mean", "std"}:
+                raise ValueError("dataset.ct_statistics needs lower, upper, mean and std")
+            if self.ct_statistics["std"] <= 0 or self.ct_statistics["lower"] >= self.ct_statistics["upper"]:
+                raise ValueError("dataset.ct_statistics needs std > 0 and lower < upper")
         if len(self.patch_size) != self.dimensionality:
             raise ValueError(f"patch_size must have {self.dimensionality} elements for a {self.dimensionality}D study")
         return self
@@ -374,6 +392,11 @@ class EvalConfig(_Model):
         "penalty", description="HD95 of a class present in only one of prediction and ground truth. penalty: the "
         "diagonal of the volume in mm (worst case, as in BraTS and Metrics Reloaded); nan: excluded from the means "
         "(optimistic). The number of such cases is reported either way.")
+    classes: Literal["present_or_predicted", "gt_present"] = Field(
+        "present_or_predicted", description="Classes scored per case (Dice and HD95). present_or_predicted: every "
+        "class present in the ground truth or in the prediction (nnU-Net convention; a class predicted but absent from "
+        "the ground truth scores Dice 0); gt_present: only the classes present in the ground truth of the case, as the "
+        "evaluation of the TensorFlow IAC code (use it to compare with published IAC results).")
     inference_2d: Literal["sliding_window", "full_slice"] = Field(
         "sliding_window", description="2D inference. sliding_window: each slice is covered with windows of the "
         "training patch (overlap, Gaussian weighting), as nnU-Net predicts; full_slice: the whole padded slice at once.")
@@ -381,6 +404,9 @@ class EvalConfig(_Model):
 
 class RuntimeConfig(_Model):
     device: str = Field("auto", description="auto | cuda | cuda:N | cpu")
+    require_gpu: bool = Field(False, description="With device auto: stop the study instead of running it on the CPU "
+                              "when no CUDA GPU is available (for example after an NVIDIA driver update without a "
+                              "reboot). Without it the study runs on the CPU and a warning is logged.")
     amp: bool = Field(False, description="Mixed precision. PyTorch: autocast + GradScaler in every stage (reference "
                       "and cell training, search including the Shapley Monte Carlo passes, evaluation). TF backend: Keras policy mixed_float16 in every stage, as set by the 2D "
                       "scripts of the IAC papers (the 3D scripts use float32).")

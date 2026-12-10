@@ -92,7 +92,7 @@ def list_dataset(cfg: DatasetConfig) -> tuple[list[CaseRecord], DatasetMeta]:
     if cfg.kind == "nnunet_raw":
         records, meta = readers.read_nnunet_raw(root, cfg.group_regex)
     elif cfg.kind == "nnunet_preprocessed":
-        records, meta = readers.read_nnunet_preprocessed(root, cfg.plans_identifier, cfg.nnunet_configuration)
+        records, meta = readers.read_nnunet_preprocessed(root, cfg.plans_identifier, cfg.nnunet_configuration, cfg.group_regex)
     elif cfg.kind == "acdc":
         records, meta = readers.read_acdc(root)
     elif cfg.kind == "brats2023":
@@ -296,7 +296,9 @@ def foreground_crops(img: np.ndarray, lbl: np.ndarray, patch) -> tuple[np.ndarra
 
 def dataset_fingerprint(cfg: DatasetConfig) -> str:
     keys = cfg.model_dump(exclude={"cache_dir", "patch_size", "foreground_probability", "background_slice_fraction",
-                                  "train_crop"})
+                                  "train_crop", "foreground_probability_3d", "class_balanced_foreground"})
+    if cfg.ct_statistics is None:  # added later: existing caches keep their fingerprint
+        keys.pop("ct_statistics")
     if cfg.cache_slices == "used":  # the stored slices depend on the background fraction
         keys["background_slice_fraction"] = cfg.background_slice_fraction
     if cfg.cache_slices == "foreground_crops":  # ... or on the crop size
@@ -378,7 +380,9 @@ def prepare_dataset(cfg: DatasetConfig, split_cfg: SplitConfig, cache_root: str 
 
     # Dataset-level CT statistics from training foreground voxels (nnU-Net style).
     ct_stats: dict[int, dict] = {}
-    if "ct" in schemes:
+    if "ct" in schemes and cfg.ct_statistics is not None:
+        ct_stats = {c: dict(cfg.ct_statistics) for c, s in enumerate(schemes) if s == "ct"}
+    elif "ct" in schemes:
         samples: dict[int, list[np.ndarray]] = {c: [] for c, s in enumerate(schemes) if s == "ct"}
         srng = np.random.default_rng(0)
         for i, rec in enumerate(records):

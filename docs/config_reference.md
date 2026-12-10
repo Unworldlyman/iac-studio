@@ -18,11 +18,14 @@ Methods available per skip connection (`method`): `none`, `adapter`, `iac`, `iac
 | `target_spacing` | list[float] \| "median" \| null | `null` | Optional resampling (z, y, x). |
 | `slice_axis` | "auto" \| 0 \| 1 \| 2 | `"auto"` | Array axis used as Z (auto: largest voxel spacing). |
 | `case_filter` | str \| null | `null` | Optional regular expression selecting case ids. |
-| `group_regex` | str \| null | `null` | nnunet_raw: regex extracting the patient id from a case id. |
+| `group_regex` | str \| null | `null` | nnunet_raw / nnunet_preprocessed: regex extracting the patient id from a case id (e.g. ^patient\d+ for ACDC, whose two frames per patient are separate nnU-Net cases). |
 | `max_cases` | int \| null | `null` | Use only the first N patients (quick experiments). |
 | `background_slice_fraction` | float | `0.2` | 2D: fraction of background-only slices kept. |
 | `cache_slices` | "all" \| "used" \| "foreground_crops" | `"all"` | 2D: slices stored in the preprocessing cache. all: whole volumes (float32). used: only the slices the 2D pipeline uses, every slice with foreground and a fixed background_slice_fraction of the others (drawn once per case), float16, as the TFRecords of the TF code 63e4834 (saves disk: KiTS about 100 GB -> 20 GB). foreground_crops: only slices with foreground, each cropped to patch_size around the centre of the bounding box of its labels (slices where the crop does not fit are dropped), float16, as the TF generators with crop=True between 485bd8e (2024-09) and 17a9cf3 (2025-08). With used / foreground_crops the evaluation covers the stored slices only and HD95 is not computed. |
-| `foreground_probability` | float | `0.66` | Probability of foreground-centred patches. |
+| `ct_statistics` | dict["lower" \| "upper" \| "mean" \| "std", float] \| null | `null` | Fixed intensity statistics (lower, upper, mean, std) of the ct normalisation, for all CT channels, e.g. from the plan of a published run. None: computed from the foreground of the training cases. Check the computed values (ct_statistics in the cache index) when a dataset mixes CT and MR. |
+| `foreground_probability` | float | `0.66` | 2D: probability of foreground-centred patches. |
+| `foreground_probability_3d` | float | `0.33` | 3D: probability of foreground-centred training patches. The TensorFlow 3D code uses 0.66, for AMOS 0.75. |
+| `class_balanced_foreground` | bool | `false` | 3D: draw the class of a foreground-centred training patch first (uniformly among the classes of the case), then one of its voxels, as the TensorFlow 3D code for AMOS. Off: any foreground voxel. |
 | `train_crop` | "random" \| "fixed" | `"random"` | 2D training patches. random: a new patch for every sample (centred on a random foreground pixel with foreground_probability, otherwise anywhere in the slice), samples shuffled. fixed: as the 2D scripts of the IAC papers, the same patch around the foreground centroid in every epoch and the slices in file order. |
 | `cache_dir` | str \| null | `null` | Preprocessing cache (default: <output>/cache). |
 | `plans_identifier` | str | `"nnUNetPlans"` | nnunet_preprocessed: plans identifier. |
@@ -177,6 +180,7 @@ Methods available per skip connection (`method`): `none`, `adapter`, `iac`, `iac
 | `batch_size` | int | `8` |  |
 | `hd95` | bool | `true` | Compute the 95th-percentile Hausdorff distance (mm, uses voxel spacing). |
 | `hd95_empty` | "penalty" \| "nan" | `"penalty"` | HD95 of a class present in only one of prediction and ground truth. penalty: the diagonal of the volume in mm (worst case, as in BraTS and Metrics Reloaded); nan: excluded from the means (optimistic). The number of such cases is reported either way. |
+| `classes` | "present_or_predicted" \| "gt_present" | `"present_or_predicted"` | Classes scored per case (Dice and HD95). present_or_predicted: every class present in the ground truth or in the prediction (nnU-Net convention; a class predicted but absent from the ground truth scores Dice 0); gt_present: only the classes present in the ground truth of the case, as the evaluation of the TensorFlow IAC code (use it to compare with published IAC results). |
 | `inference_2d` | "sliding_window" \| "full_slice" | `"sliding_window"` | 2D inference. sliding_window: each slice is covered with windows of the training patch (overlap, Gaussian weighting), as nnU-Net predicts; full_slice: the whole padded slice at once. |
 
 ## `runtime`
@@ -184,6 +188,7 @@ Methods available per skip connection (`method`): `none`, `adapter`, `iac`, `iac
 | key | type | default | description |
 |---|---|---|---|
 | `device` | str | `"auto"` | auto \| cuda \| cuda:N \| cpu |
+| `require_gpu` | bool | `false` | With device auto: stop the study instead of running it on the CPU when no CUDA GPU is available (for example after an NVIDIA driver update without a reboot). Without it the study runs on the CPU and a warning is logged. |
 | `amp` | bool | `false` | Mixed precision. PyTorch: autocast + GradScaler in every stage (reference and cell training, search including the Shapley Monte Carlo passes, evaluation). TF backend: Keras policy mixed_float16 in every stage, as set by the 2D scripts of the IAC papers (the 3D scripts use float32). |
 | `num_workers` | int | `4` | DataLoader worker processes. |
 | `seeds` | list[int] | `[1]` | Independent search/training seeds (reference trained once). |

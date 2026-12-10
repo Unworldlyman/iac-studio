@@ -152,8 +152,9 @@ def make_loader(cfg: StudyConfig, index: DatasetIndex, split: str, batch_size: i
             length = it * batch_size
         else:
             length = max_batches * batch_size if max_batches else max(len(cases) * 2, batch_size)
-        ds = PatchDataset3D(cases, patch, augmentation if train else "none", 0.33 if train else 1.0, length,
-                            deterministic=not train, seed=seed)
+        ds = PatchDataset3D(cases, patch, augmentation if train else "none",
+                            d.foreground_probability_3d if train else 1.0, length, deterministic=not train, seed=seed,
+                            class_balanced=d.class_balanced_foreground)
     g = torch.Generator()
     g.manual_seed(seed)
     workers = cfg.runtime.num_workers

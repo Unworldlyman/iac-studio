@@ -41,14 +41,19 @@ def volume_diagonal_mm(shape, spacing) -> float:
 
 
 def case_metrics(pred: np.ndarray, gt: np.ndarray, num_classes: int, spacing, compute_hd95: bool = True,
-                 hd95_empty: str = "penalty") -> dict:
-    """Per-class Dice and HD95 of one case (nnU-Net convention: a class absent in both masks is NaN and excluded;
-    a class predicted but absent in the ground truth scores Dice 0)."""
+                 hd95_empty: str = "penalty", classes: str = "present_or_predicted") -> dict:
+    """Per-class Dice and HD95 of one case. ``classes="present_or_predicted"`` (nnU-Net convention): a class absent in
+    both masks is NaN and excluded; a class predicted but absent in the ground truth scores Dice 0.
+    ``classes="gt_present"``: only the classes present in the ground truth of the case are scored (the others are NaN
+    and excluded from the case means), as in the evaluation of the TensorFlow IAC code."""
     penalty = volume_diagonal_mm(gt.shape, spacing) if hd95_empty == "penalty" else None
     per_class = {}
     empty = 0
     for c in range(1, num_classes):
         pc, gc = pred == c, gt == c
+        if classes == "gt_present" and not gc.any():
+            per_class[c] = {"dice": math.nan, **({"hd95": math.nan} if compute_hd95 else {})}
+            continue
         entry = {"dice": dice(pc, gc)}
         if compute_hd95:
             entry["hd95"] = hd95(pc, gc, spacing, penalty)

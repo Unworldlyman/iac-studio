@@ -167,7 +167,14 @@ def read_amos22(root: Path, case_filter: str | None = None) -> tuple[list[CaseRe
     return records, DatasetMeta(["CT"], labels, ["ct"])
 
 
-def read_nnunet_preprocessed(root: Path, plans_identifier: str = "nnUNetPlans", configuration: str = "2d") -> tuple[list[CaseRecord], DatasetMeta]:
+def _group(case: str, group_regex: str | None) -> str:
+    """Patient id of a case: the match of group_regex, or the case id itself."""
+    m = re.match(group_regex, case) if group_regex else None
+    return m.group(0) if m else case
+
+
+def read_nnunet_preprocessed(root: Path, plans_identifier: str = "nnUNetPlans", configuration: str = "2d",
+                             group_regex: str | None = None) -> tuple[list[CaseRecord], DatasetMeta]:
     folder = root / f"{plans_identifier}_{configuration}"
     if not folder.exists():
         raise FileNotFoundError(f"{folder} does not exist")
@@ -177,12 +184,13 @@ def read_nnunet_preprocessed(root: Path, plans_identifier: str = "nnUNetPlans", 
     labels = {str(k): int(v) for k, v in ds["labels"].items()}
     records = []
     for f in sorted(folder.glob("*.npz")) or []:
-        records.append(CaseRecord(f.stem, f.stem, [str(f)], None, {"format": "npz"}))
+        records.append(CaseRecord(f.stem, _group(f.stem, group_regex), [str(f)], None, {"format": "npz"}))
     if not records:
         for f in sorted(folder.glob("*.b2nd")):
             if f.name.endswith("_seg.b2nd"):
                 continue
-            records.append(CaseRecord(f.stem, f.stem, [str(f)], str(f.with_name(f.stem + "_seg.b2nd")), {"format": "b2nd"}))
+            records.append(CaseRecord(f.stem, _group(f.stem, group_regex), [str(f)], str(f.with_name(f.stem + "_seg.b2nd")),
+                                      {"format": "b2nd"}))
     return records, DatasetMeta(channel_names, labels, ["none"] * len(channel_names), preprocessed=True)
 
 

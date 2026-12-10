@@ -135,7 +135,7 @@ def evaluate_cases(model, cases: list[CaseEntry], cfg: StudyConfig, device: torc
         latencies.append(time.perf_counter() - t0)
         pred = probs.argmax(0).numpy().astype(np.uint8)
         m = case_metrics(pred, np.asarray(lbl), num_classes, case.spacing, with_hd95,
-                         cfg.evaluation.hd95_empty)
+                         cfg.evaluation.hd95_empty, cfg.evaluation.classes)
         row = case_row(case.case_id, case.group, m, latencies[-1])
         rows.append(row)
         events.emit("eval_case", stage="eval", case=case.case_id, index=i + 1, total=len(cases), dice=m["dice"],

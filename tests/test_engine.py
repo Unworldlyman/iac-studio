@@ -378,3 +378,29 @@ def test_validate_detects_non_finite_logits():
     with pytest.raises(NonFiniteOutputs):
         validate(Inf(), loader, loss, torch.device("cpu"), 2, False, check_finite=True)
     validate(Inf(), loader, loss, torch.device("cpu"), 2, False)  # unchecked: no error
+
+
+def test_cpu_fallback_is_reported_and_can_be_refused(tmp_path, monkeypatch, capsys):
+    import json as _json
+
+    import pytest
+
+    from iacstudio.engine.study import StudyRunner
+
+    import torch
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    cfg = StudyConfig(dataset=DatasetConfig(kind="synthetic", synthetic_cases=4, synthetic_shape=[4, 32, 32],
+                                            patch_size=[32, 32]))
+    cfg.runtime.require_gpu = True
+    with pytest.raises(RuntimeError, match="require_gpu"):
+        StudyRunner(cfg, tmp_path / "refused").run()
+    cfg.runtime.require_gpu = False
+    cfg.variants = []
+    try:  # only the start of the run matters here (no reference stage: the study stops after preprocessing)
+        StudyRunner(cfg, tmp_path / "cpu", stages=["preprocess"]).run()
+    except RuntimeError:
+        pass
+    assert "no CUDA GPU is available" in capsys.readouterr().err
+    events = [_json.loads(x) for x in (tmp_path / "cpu" / "events.jsonl").read_text().splitlines()]
+    assert any("no CUDA GPU" in e.get("message", "") for e in events)
