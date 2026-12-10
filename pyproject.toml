@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "iacstudio"
-version = "0.1.0"
+version = "0.1.1"
 description = "Desktop and command-line toolkit for searching and training Implantable Adaptive Cells (IAC, Shapley-guided IAC) in the skip connections of pretrained U-Net / nnU-Net segmentation models."
 readme = "README.md"
 requires-python = ">=3.10"

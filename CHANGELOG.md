@@ -1,6 +1,23 @@
 # Changelog
 
-## 0.1.0 (2026-12-10)
+## 0.1.1 (2026-12-10)
+
+* `dataset.ct_statistics`: fixed CT normalisation values (lower, upper, mean, std) instead of the statistics computed
+  on the training foreground, e.g. the values of a published plan, or when a few cases with unusual intensity scaling
+  (the AMOS MR cases) distort the computed statistics.
+* `dataset.foreground_probability_3d` (default 0.33, as before) and `dataset.class_balanced_foreground`: probability
+  of a foreground-centred 3D training patch and, optionally, a class drawn uniformly among the classes present in the
+  case before its voxel is drawn (as the 3D TF reader for AMOS). Neither changes the cache key.
+* `evaluation.classes: gt_present`: the Dice and HD95 of a case are averaged over the classes present in its ground
+  truth only, as in the evaluation of the TensorFlow IAC code; needed to compare with published results on datasets
+  where not every case contains every class (AMOS, KiTS). The default (`present_or_predicted`) is unchanged.
+* `runtime.require_gpu`: with `runtime.device: auto` a study that finds no CUDA GPU (for example after an NVIDIA
+  driver update without a reboot) logs a warning and reports it on stderr; with `require_gpu: true` it stops instead
+  of running on the CPU.
+* `dataset.group_regex` also applies to `nnunet_preprocessed` datasets, so the cases of one patient (for example the
+  two ACDC frames) stay in the same part of the patient-level split and of the search halves.
+
+## 0.1.0 (2026-11-28)
 
 * PyTorch implementation of Implantable Adaptive Cells (search cell, discrete cell, adapters) for 2D and 3D.
 * Search strategies: IAC (fixed budget) and IAC-LTH (JS-stability pruning); mixed in one supernet via groups.
@@ -136,17 +153,3 @@
 * `split.source: file` with `split.file`: patient lists {train, val, test} from a JSON file, e.g. the lists saved by
   the 3D TF generators of the IAC papers, to evaluate on exactly the published test patients.
 * Fix: new split fields no longer change the cache key of existing preprocessing caches (the cache index is reused).
-* `dataset.ct_statistics`: fixed CT normalisation values (lower, upper, mean, std) instead of the statistics computed
-  on the training foreground, e.g. the values of a published plan, or when a few cases with unusual intensity scaling
-  (the AMOS MR cases) distort the computed statistics.
-* `dataset.foreground_probability_3d` (default 0.33, as before) and `dataset.class_balanced_foreground`: probability
-  of a foreground-centred 3D training patch and, optionally, a class drawn uniformly among the classes present in the
-  case before its voxel is drawn (as the 3D TF reader for AMOS). Neither changes the cache key.
-* `evaluation.classes: gt_present`: the Dice and HD95 of a case are averaged over the classes present in its ground
-  truth only, as in the evaluation of the TensorFlow IAC code; needed to compare with published results on datasets
-  where not every case contains every class (AMOS, KiTS). The default (`present_or_predicted`) is unchanged.
-* `runtime.require_gpu`: with `runtime.device: auto` a study that finds no CUDA GPU (for example after an NVIDIA
-  driver update without a reboot) logs a warning and reports it on stderr; with `require_gpu: true` it stops instead
-  of running on the CPU.
-* `dataset.group_regex` also applies to `nnunet_preprocessed` datasets, so the cases of one patient (for example the
-  two ACDC frames) stay in the same part of the patient-level split and of the search halves.
