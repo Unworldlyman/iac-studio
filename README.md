@@ -382,4 +382,4 @@ Shapley-guided pruning: E. Benedykciuk, M. Denkowski, G. M. Wójcik, "Improving 
 segmentation in pre-trained U-Nets using Shapley-guided pruning of adaptive skip-connection modules", *Scientific
 Reports* 16, 29585 (2026), doi:10.1038/s41598-026-59012-w.
 
-License: MIT ([LICENSE](LICENSE)).
+License: MIT ([LICENSE.txt](LICENSE.txt)).
