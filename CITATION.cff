@@ -10,6 +10,14 @@ abstract: >-
 version: 0.1.2
 date-released: 2026-12-14
 license: MIT
+doi: 10.5281/zenodo.25212651
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25212651
+    description: All versions (concept DOI)
+  - type: doi
+    value: 10.5281/zenodo.25212652
+    description: Version 0.1.2
 repository-code: "https://github.com/Unworldlyman/iac-studio"
 url: "https://github.com/Unworldlyman/iac-studio"
 authors:

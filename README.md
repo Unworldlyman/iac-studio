@@ -1,5 +1,8 @@
 # IAC Studio
 
+[![PyPI](https://img.shields.io/pypi/v/iacstudio)](https://pypi.org/project/iacstudio/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25212651.svg)](https://doi.org/10.5281/zenodo.25212651)
+
 IAC Studio is a desktop application and command-line toolkit for modifying the skip connections of trained U-Net
 and nnU-Net segmentation models while the backbone stays frozen. Into each skip connection it can implant a searched
 Implantable Adaptive Cell (IAC, with the original search or with Shapley-guided pruning) or an established skip
@@ -371,7 +374,8 @@ This is a PyTorch re-implementation of the TensorFlow code used in the IAC studi
 with it are not expected to be bit-identical to the published numbers; see
 [docs/porting_notes.md](docs/porting_notes.md).
 
-If you use the software, please cite it ([CITATION.cff](CITATION.cff)) and the IAC paper:
+If you use the software, please cite it ([CITATION.cff](CITATION.cff); archived on Zenodo,
+[doi:10.5281/zenodo.25212651](https://doi.org/10.5281/zenodo.25212651) for all versions) and the IAC paper:
 E. Benedykciuk, M. Denkowski, G. Wójcik, "Implantable Adaptive Cells in U-Net Skip Connections: Low-Compute
 Retrofit for Medical Segmentation", *IEEE Access*, 2026, doi:10.1109/ACCESS.2026.3663864.
 Shapley-guided pruning: E. Benedykciuk, M. Denkowski, G. M. Wójcik, "Improving medical image
