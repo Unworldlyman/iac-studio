@@ -63,7 +63,7 @@ GPU, the NVIDIA driver (conda is installed into `~/miniforge3` if it is missing;
 (environments, versions, download size, what is changed) and asks for confirmation:
 
 ```bash
-git clone <repository-url> iac-studio && cd iac-studio
+git clone https://github.com/Unworldlyman/iac-studio.git iac-studio && cd iac-studio
 scripts/setup_host.sh --gui              # this computer: environment "iacstudio" with the desktop application
 scripts/setup_host.sh --with-tf          # additionally the TensorFlow backend (environment "iac-tf" + reference code)
 scripts/setup_host.sh --dry-run          # only show the plan
@@ -84,10 +84,23 @@ is stored in the host profile.
 The datasets cannot be downloaded automatically (their licences require registration); see
 [section 5.1](#51-put-the-data-in-one-of-the-supported-layouts).
 
-### 2.1 Manual installation: workstation with a GPU (GUI and computation on one machine)
+### 2.1 Installation from PyPI
 
 ```bash
-git clone <repository-url> iac-studio
+python -m venv .venv && source .venv/bin/activate
+pip install torch                     # or the CUDA build for your driver, see https://pytorch.org
+pip install "iacstudio[all]"          # GUI + nnU-Net v2 import + pretrained-encoder U-Nets
+iacstudio doctor                      # shows torch, CUDA and the visible GPUs
+iacstudio-gui                         # desktop application
+```
+
+The package contains the application, the presets and the bundled TensorFlow reference code. The automatic host
+setup (`scripts/setup_host.sh`, *Set up host …*) and the tests need a clone of the repository (sections 2.0 and 2.2).
+
+### 2.2 Manual installation: workstation with a GPU (GUI and computation on one machine)
+
+```bash
+git clone https://github.com/Unworldlyman/iac-studio.git iac-studio
 cd iac-studio
 python -m venv .venv && source .venv/bin/activate
 pip install torch                     # or the CUDA build for your driver, see https://pytorch.org
@@ -95,15 +108,15 @@ pip install -e ".[all]"               # GUI + nnU-Net v2 import + pretrained-enc
 iacstudio doctor                         # shows torch, CUDA and the visible GPUs
 ```
 
-### 2.2 Manual installation: laptop for the GUI and a GPU server for computation
+### 2.3 Manual installation: laptop for the GUI and a GPU server for computation
 
-On the **laptop** (no GPU needed): the same as 2.1, with the CPU build of PyTorch
+On the **laptop** (no GPU needed): the same as 2.1 or 2.2, with the CPU build of PyTorch
 (`pip install torch --index-url https://download.pytorch.org/whl/cpu`).
 
 On the **GPU server** (no GUI needed):
 
 ```bash
-git clone <repository-url> iac-studio && cd iac-studio
+git clone https://github.com/Unworldlyman/iac-studio.git iac-studio && cd iac-studio
 python -m venv ~/venvs/iacstudio && source ~/venvs/iacstudio/bin/activate
 pip install torch                     # CUDA build matching the server driver
 pip install -e ".[smp,nnunetv2]"
@@ -112,7 +125,7 @@ iacstudio doctor
 
 Then connect the laptop to the server as described in [section 7](#7-running-on-a-remote-gpu-server).
 
-### 2.3 Optional extras
+### 2.4 Optional extras
 
 | extra | adds |
 |---|---|
@@ -259,7 +272,7 @@ IAC search needs a **trained** segmentation network, which is then frozen. Where
 
 ## 7. Running on a remote GPU server
 
-1. Install the toolkit on the server (section 2.2). Datasets and model folders must be on the server.
+1. Install the toolkit on the server (section 2.3). Datasets and model folders must be on the server.
 2. Check that `ssh <server>` works **without a password prompt** (SSH key + agent, or an entry in `~/.ssh/config`).
 3. In the GUI: *Settings ▸ Execution hosts ▸ Add SSH host*. Enter:
    * **Host**: alias from `~/.ssh/config` or `user@server`

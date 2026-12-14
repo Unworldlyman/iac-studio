@@ -109,6 +109,7 @@ def test_gt_present_classes_ignore_a_class_absent_from_the_label():
 def test_nnunet_preprocessed_group_regex(tmp_path):
     """ACDC in nnU-Net format has two cases (frames) per patient; group_regex keeps them in one split part."""
     import json
+
     from iacstudio.data import readers
     (tmp_path / "dataset.json").write_text(json.dumps({"channel_names": {"0": "MRI"}, "labels": {"background": 0, "LV": 1}}))
     folder = tmp_path / "nnUNetPlans_2d"

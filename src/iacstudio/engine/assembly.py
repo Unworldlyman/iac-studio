@@ -8,7 +8,14 @@ import torch
 
 from iacstudio.config import CellMethod, SkipAssignment, StudyConfig, VariantConfig
 from iacstudio.models.base import SkipPoint, SkipUNet
-from iacstudio.models.fusion import SKIP_MODULES, CellFusion, NestedFusion, ResPathFusion, SearchFusion, respath_length
+from iacstudio.models.fusion import (
+    SKIP_MODULES,
+    CellFusion,
+    NestedFusion,
+    ResPathFusion,
+    SearchFusion,
+    respath_length,
+)
 from iacstudio.search_space.arch_params import ArchitectureParameters
 from iacstudio.search_space.cells import AdapterOnlyCell, DiscreteCell, SearchCell
 from iacstudio.search_space.genotype import Genotype

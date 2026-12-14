@@ -100,7 +100,6 @@ def test_skip_modules_keep_decoder_input_width(ndim, patch, method):
 
 
 def test_respath_lengths_follow_multiresunet():
-    import torch
 
     from iacstudio.config import DatasetConfig, SkipAssignment, StudyConfig, VariantConfig
     from iacstudio.engine.assembly import build_backbone, install_final_cells

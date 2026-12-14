@@ -374,7 +374,9 @@ def test_validate_detects_non_finite_logits():
             return [out]
 
     loader = [(torch.zeros(2, 1, 8, 8), torch.zeros(2, 8, 8, dtype=torch.long))]
-    loss = lambda outs, y: torch.tensor(0.0)
+    def loss(outs, y):
+        return torch.tensor(0.0)
+
     with pytest.raises(NonFiniteOutputs):
         validate(Inf(), loader, loss, torch.device("cpu"), 2, False, check_finite=True)
     validate(Inf(), loader, loss, torch.device("cpu"), 2, False)  # unchecked: no error
@@ -384,10 +386,9 @@ def test_cpu_fallback_is_reported_and_can_be_refused(tmp_path, monkeypatch, caps
     import json as _json
 
     import pytest
+    import torch
 
     from iacstudio.engine.study import StudyRunner
-
-    import torch
 
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     cfg = StudyConfig(dataset=DatasetConfig(kind="synthetic", synthetic_cases=4, synthetic_shape=[4, 32, 32],

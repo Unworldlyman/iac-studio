@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2 (2026-12-14)
+
+* Packaging for PyPI (`pip install "iacstudio[all]"`): SPDX license expression, project URLs, release workflow
+  that builds the package and uploads it to PyPI on a GitHub release (TestPyPI when run by hand).
+* `CITATION.cff`: software type, abstract, repository and release date (used for the Zenodo record of a release).
+* README: installation from PyPI.
+
 ## 0.1.1 (2026-12-10)
 
 * `dataset.ct_statistics`: fixed CT normalisation values (lower, upper, mean, std) instead of the statistics computed
