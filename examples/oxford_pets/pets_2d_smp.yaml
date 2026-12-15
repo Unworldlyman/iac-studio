@@ -1,0 +1,46 @@
+# Oxford-IIIT Pet (natural images) with a pretrained-encoder U-Net; see README.md in this folder.
+name: pets2d-smp-resnet34
+output_dir: ~/iacstudio-runs/pets2d-smp-resnet34
+dataset:
+  kind: nnunet_raw
+  root: /data/oxford-iiit-pet/raw
+  dimensionality: 2
+  slice_axis: 2
+  patch_size: [160, 160]
+  cache_dir: /data/oxford-iiit-pet/cache
+split:
+  source: file
+  file: /data/oxford-iiit-pet/raw/split.json
+backbone:
+  kind: smp_unet
+  encoder_name: resnet34
+  encoder_weights: imagenet
+  train_reference_if_missing: true
+cell:
+  partial_channels: 4
+  beta_normalization: capped_tan
+search:
+  batch_size: 64
+  warmup_epochs: 15
+  iac_epochs: 200
+  augmentation: light
+train:
+  epochs: 100
+  batch_size: 64
+  augmentation: light
+reference:
+  epochs: 100
+  batch_size: 64
+  augmentation: light
+runtime:
+  seeds: [1]
+variants:
+- name: iac-shapley
+  description: IAC with Shapley-guided pruning in all skip connections
+  default: {method: iac_shapley}
+- name: adapter-only
+  description: adapters without a cell (control)
+  default: {method: adapter}
+- name: attention-gate
+  description: attention gate in all skip connections
+  default: {method: attention_gate}

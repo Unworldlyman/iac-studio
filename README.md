@@ -218,6 +218,9 @@ backbone; their inner width defaults to half the skip channels (`width_ratio` / 
 The first run creates a normalised cache (`<output>/cache`, or `dataset.cache_dir`) and the patient-level split.
 Later runs reuse it.
 
+Data from other fields can be converted to the `nnunet_raw` layout; [examples/oxford_pets](examples/oxford_pets)
+converts a natural-image dataset (photographs of pets) and runs a study on a U-Net with a pretrained encoder.
+
 ### 5.2 Start from a preset
 
 | preset | setting |
