@@ -1,6 +1,7 @@
 # Contributing
 
 Bug reports, questions and pull requests are welcome through the issue tracker of the repository.
+Please follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 * Development install: `pip install -e ".[all,dev]"`.
 * Before opening a pull request: `ruff check src tests` and `QT_QPA_PLATFORM=offscreen pytest` (CPU only).

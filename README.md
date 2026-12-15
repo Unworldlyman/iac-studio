@@ -2,6 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/iacstudio)](https://pypi.org/project/iacstudio/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25212651.svg)](https://doi.org/10.5281/zenodo.25212651)
+[![CI](https://github.com/Unworldlyman/iac-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/Unworldlyman/iac-studio/actions/workflows/ci.yml)
 
 IAC Studio is a desktop application and command-line toolkit for modifying the skip connections of trained U-Net
 and nnU-Net segmentation models while the backbone stays frozen. Into each skip connection it can implant a searched

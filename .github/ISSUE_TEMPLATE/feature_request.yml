@@ -1,0 +1,16 @@
+name: Feature request
+description: A backbone, skip module, dataset layout or option that would help your study.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you would like to do
+      description: The study you want to run and what is missing for it.
+    validations:
+      required: true
+  - type: textarea
+    id: refs
+    attributes:
+      label: References
+      description: Paper or code of the module or backbone, if any.

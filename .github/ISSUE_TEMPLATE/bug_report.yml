@@ -1,0 +1,38 @@
+name: Bug report
+description: Something does not work as described in the documentation.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Study file and command
+      description: The study file (or the relevant part) and the command or GUI action. Remove private paths if needed.
+      render: yaml
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message or log
+      description: The traceback, or the last lines of run.log / events.jsonl.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Output of `iacstudio doctor` (IAC Studio, Python, PyTorch, CUDA, GPU).
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does the study run
+      options:
+        - this computer
+        - remote server over SSH
+        - TensorFlow backend
