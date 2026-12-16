@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3 (2026-12-16)
+
+* Example outside medical imaging (`examples/oxford_pets`): converter of the Oxford-IIIT Pet photographs to the
+  nnU-Net raw layout and a study with a pretrained-encoder U-Net.
+* Repository: license file as `LICENSE.txt`, code of conduct, issue templates, CI badge, Zenodo DOI in
+  `CITATION.cff` and the README.
+* CI: torchvision installed from the PyTorch CPU index together with torch.
+
 ## 0.1.2 (2026-12-14)
 
 * Packaging for PyPI (`pip install "iacstudio[all]"`): SPDX license expression, project URLs, release workflow

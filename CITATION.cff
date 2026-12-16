@@ -1,23 +1,20 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 type: software
-title: "IAC Studio: implantable adaptive cells for pretrained U-Net and nnU-Net segmentation models"
+title: "IAC Studio: retrofitting and evaluating skip-connection modules in trained U-Net and nnU-Net models"
 abstract: >-
   Desktop application and command-line toolkit for modifying the skip connections of trained U-Net and nnU-Net
   segmentation models while the backbone stays frozen: searched Implantable Adaptive Cells (IAC, Shapley-guided IAC)
   or established skip modules are implanted per skip connection, compared with random-cell, adapter-only and
   skip-removal controls under a patient-level evaluation, for 2D and 3D medical images.
-version: 0.1.2
-date-released: 2026-12-14
+version: 0.1.3
+date-released: 2026-12-16
 license: MIT
 doi: 10.5281/zenodo.25212651
 identifiers:
   - type: doi
     value: 10.5281/zenodo.25212651
     description: All versions (concept DOI)
-  - type: doi
-    value: 10.5281/zenodo.25212652
-    description: Version 0.1.2
 repository-code: "https://github.com/Unworldlyman/iac-studio"
 url: "https://github.com/Unworldlyman/iac-studio"
 authors:
